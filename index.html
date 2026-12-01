@@ -106,7 +106,7 @@ canvas.g{pointer-events:none}
 .fade{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none;
  -webkit-mask-image:linear-gradient(to bottom,transparent,#000 7%,#000 93%,transparent),linear-gradient(to right,transparent,#000 6%,#000 94%,transparent);-webkit-mask-composite:source-in;
  mask-image:linear-gradient(to bottom,transparent,#000 7%,#000 93%,transparent),linear-gradient(to right,transparent,#000 6%,#000 94%,transparent);mask-composite:intersect}
-#s2{margin-top:-.7vh;min-height:100vh;min-height:100dvh;align-items:center}
+#s2{margin-top:-.7vh;align-items:center}
 #s4{padding-bottom:env(safe-area-inset-bottom,0px)}
 .rvs{opacity:0;transform:translateY(28px);transition:opacity 1.1s ease,transform 1.1s ease}
 .rvs.in{opacity:1;transform:none}
@@ -231,7 +231,7 @@ function drawOuter(t){
 }
 
 var env=document.getElementById('env'),btn=document.getElementById('replay'),hint=document.getElementById('hint');
-var seal=document.getElementById('sealwrap'),t0=0,raf=0,tm=0,pages=document.getElementById('pages'),ut=0;
+var seal=document.getElementById('sealwrap'),t0=0,raf=0,tm=0,pages=document.getElementById('pages'),ut=0,autoT=0;
 function frame(now){
   var t=(now-t0)/1000, p=(t-WAVE_START)/WAVE_DUR;
   if(p>1&&t>OUT_END+.1){clearWave();xO.clearRect(0,0,640,640);return}
@@ -241,11 +241,12 @@ function frame(now){
 }
 function play(){env.classList.add('go');seal.classList.add('x');hint.style.opacity=0;
   clearTimeout(ut);ut=setTimeout(function(){pages.classList.remove('locked')},9800);
+  clearTimeout(autoT);autoT=setTimeout(function(){window.startAuto&&window.startAuto()},10400);
   t0=performance.now();raf=requestAnimationFrame(frame);
   tm=setTimeout(function(){btn.style.opacity=1;btn.style.pointerEvents='auto'},11000)}
 seal.addEventListener('click',function(){if(!env.classList.contains('go'))play()});
-setTimeout(function(){if(!env.classList.contains('go'))play()},1500);
-btn.addEventListener('click',function(){clearTimeout(tm);clearTimeout(ut);pages.classList.add('locked');pages.scrollTop=0;cancelAnimationFrame(raf);clearWave();xO.clearRect(0,0,640,640);
+if(!env.classList.contains('go'))play();
+btn.addEventListener('click',function(){clearTimeout(tm);clearTimeout(ut);clearTimeout(autoT);window.cancelAuto&&window.cancelAuto();pages.classList.add('locked');pages.scrollTop=0;cancelAnimationFrame(raf);clearWave();xO.clearRect(0,0,640,640);
   btn.style.opacity=0;btn.style.pointerEvents='none';env.classList.remove('go');seal.classList.remove('x');
   void env.offsetWidth;hint.style.opacity=.7});
 </script>
@@ -278,11 +279,67 @@ function setup(p){
     var n=Math.max(1,Math.ceil(Math.hypot(x1-x0,y1-y0)/(R*.5)));for(var t=0;t<=n;t++)mark(x0+(x1-x0)*t/n,y0+(y1-y0)*t/n);
     if(cnt/(G*G)>.5)reveal()}
   function reveal(){if(p.classList.contains('rev'))return;p.classList.add('rev');if(--left===0)setTimeout(burst,500)}
+  /* auto-scratch path: zig-zag across the panel, drawn through the same line() the finger uses */
+  var SCP=[[.1,.2],[.9,.2],[.9,.5],[.1,.5],[.1,.8],[.9,.8]],SCL=[],SCT=0,scd=0,scx=0,scy=0;
+  SCP.forEach(function(q,k){if(k){var a=SCP[k-1],l=Math.hypot((q[0]-a[0])*CW,(q[1]-a[1])*CH);SCL.push(l);SCT+=l}});
+  p._scReset=function(){scd=0;scx=SCP[0][0]*CW;scy=SCP[0][1]*CH};
+  p._scStep=function(dt){
+    if(p.classList.contains('rev'))return true;
+    scd=Math.min(SCT,scd+950*dt);
+    var r=scd,k=0;while(k<SCL.length-1&&r>SCL[k]){r-=SCL[k];k++}
+    var a=SCP[k],b=SCP[k+1],f=SCL[k]?r/SCL[k]:1,
+        x=(a[0]+(b[0]-a[0])*f)*CW,y=(a[1]+(b[1]-a[1])*f)*CH+Math.sin(scd/38)*10;
+    line(scx,scy,x,y);scx=x;scy=y;
+    if(scd>=SCT){reveal();return true}
+    return false};
   cv.addEventListener('pointerdown',function(e){down=true;try{cv.setPointerCapture(e.pointerId)}catch(_){}var q=pos(e);lx=q[0];ly=q[1];line(lx,ly,lx+.1,ly+.1);cv.style.cursor='grabbing';e.preventDefault()});
   cv.addEventListener('pointermove',function(e){if(!down)return;var q=pos(e);line(lx,ly,q[0],q[1]);lx=q[0];ly=q[1];e.preventDefault()});
   ['pointerup','pointercancel'].forEach(function(n){cv.addEventListener(n,function(){down=false;cv.style.cursor='grab'})});
   cv.addEventListener('dblclick',reveal);
 }
+/* ---- auto-run: slow scroll to the date, auto-scratch, slow scroll to the bottom; a finger holds it, a drag takes over ---- */
+var A={on:0,held:0,st:'',tgt:0,from:0,pos:0,last:0,t:0,idx:0,raf:0,prev:0,after:null},SPD=.15;
+function maxTop(){return Math.max(0,pages.scrollHeight-pages.clientHeight)}
+function setTop(v){pages.scrollTop=v;A.last=pages.scrollTop}
+function stopAuto(){A.on=0;cancelAnimationFrame(A.raf)}
+function dateTop(){
+  var v=pages.clientHeight,im=document.getElementById('dateimg').getBoundingClientRect(),
+      r=im.height<=v?im:panels[1].getBoundingClientRect();
+  return Math.max(0,Math.min(maxTop(),r.top+pages.scrollTop+r.height/2-v/2))}
+function toScroll(tgt,after){A.st='scroll';A.tgt=tgt;A.from=A.pos;A.after=after}
+function toWait(sec,after){A.st='wait';A.t=sec;A.after=after}
+function panelLoop(){
+  while(A.idx<panels.length&&(!panels[A.idx]._scStep||panels[A.idx].classList.contains('rev')))A.idx++;
+  if(A.idx>=panels.length){toWait(2.8,function(){toScroll(maxTop(),stopAuto)});return}
+  panels[A.idx]._scReset();A.st='scratch'}
+function step(dt){
+  if(A.st==='scroll'){
+    var d=A.tgt-A.pos,ad=Math.abs(d);
+    if(ad<=.5){setTop(A.tgt);A.pos=A.tgt;A.after();return}
+    var sp=SPD*pages.clientHeight,ramp=sp*1.2,done=Math.abs(A.pos-A.from),
+        k=Math.max(.12,Math.min(1,done/ramp,ad/ramp));
+    A.pos+=(d<0?-1:1)*Math.min(ad,sp*k*dt);setTop(A.pos);
+  }else if(A.st==='wait'){A.t-=dt;if(A.t<=0)A.after()}
+  else if(A.st==='scratch'){if(panels[A.idx]._scStep(dt)){A.idx++;toWait(.35,panelLoop)}}}
+function tick(now){
+  if(!A.on)return;
+  var dt=Math.min(.05,(now-A.prev)/1000);A.prev=now;
+  if(Math.abs(pages.scrollTop-A.last)>2){stopAuto();return}   // user dragged: manual from here
+  if(!A.held)step(dt);
+  if(A.on)A.raf=requestAnimationFrame(tick)}
+window.startAuto=function(){
+  if(A.on||pages.classList.contains('locked')||pages.scrollTop>40)return;
+  pages.style.scrollBehavior='auto';
+  A.on=1;A.pos=pages.scrollTop;A.last=pages.scrollTop;A.idx=0;A.prev=performance.now();
+  toScroll(dateTop(),function(){toWait(.7,panelLoop)});
+  A.raf=requestAnimationFrame(tick)};
+window.cancelAuto=stopAuto;
+function th(e){A.held=e.touches&&e.touches.length?1:0}
+['touchstart','touchend','touchcancel'].forEach(function(n){window.addEventListener(n,th,{passive:true})});
+window.addEventListener('mousedown',function(){A.held=1});
+window.addEventListener('mouseup',function(){A.held=0});
+window.addEventListener('wheel',function(){if(A.on)stopAuto()},{passive:true});
+window.addEventListener('keydown',function(){if(A.on)stopAuto()});
 function init(){panels.forEach(setup)}
 if(art.complete&&art.naturalWidth)init();else art.addEventListener('load',init);
 })();
