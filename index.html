@@ -239,7 +239,13 @@ function frame(now){
   if(p>=0&&p<=1&&ready>=2) drawWave(p); else if(p>1) clearWave();
   raf=requestAnimationFrame(frame);
 }
-function play(){env.classList.add('go');seal.classList.add('x');hint.style.opacity=0;
+/* ---- keep the phone screen awake while the auto-run plays (needs https; harmless where unsupported) ---- */
+var wl=null,wantWake=0,wkT=0;
+function wakeOn(){try{if(navigator.wakeLock&&!wl)navigator.wakeLock.request('screen').then(function(l){wl=l;l.addEventListener('release',function(){wl=null})}).catch(function(){})}catch(e){}}
+function wakeOff(){wantWake=0;clearTimeout(wkT);try{if(wl){wl.release();wl=null}}catch(e){}}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&wantWake)wakeOn()});
+['touchstart','click'].forEach(function(n){window.addEventListener(n,function(){if(wantWake&&!wl)wakeOn()},{passive:true})});
+function play(){env.classList.add('go');wantWake=1;wakeOn();clearTimeout(wkT);wkT=setTimeout(wakeOff,150000);seal.classList.add('x');hint.style.opacity=0;
   clearTimeout(ut);ut=setTimeout(function(){pages.classList.remove('locked')},9800);
   clearTimeout(autoT);autoT=setTimeout(function(){window.startAuto&&window.startAuto()},10400);
   t0=performance.now();raf=requestAnimationFrame(frame);
@@ -257,6 +263,29 @@ var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isInter
 [].forEach.call(document.querySelectorAll('.rvs'),function(n){io.observe(n)});
 var art=document.getElementById('dateart'),panels=[].slice.call(document.querySelectorAll('.pn')),left=panels.length;
 var SRC=[[104,352],[451,352],[798,352]],PW=299,PH=353,CW=450,CH=531,G=20;
+/* ---- gold sparkle layer: dust from the scratch point + a soft glow that follows it ---- */
+var fx=document.createElement('canvas');fx.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:60';document.body.appendChild(fx);
+var fxc=fx.getContext('2d'),SPK=[],FXG={x:0,y:0,a:0,on:false},fxRaf=0,fxPrev=0,FXC=['255,240,190','255,214,120','233,185,79','255,250,235'];
+function fxSize(){var d=Math.min(window.devicePixelRatio||1,2),w=Math.round(innerWidth*d),h=Math.round(innerHeight*d);if(fx.width!==w||fx.height!==h){fx.width=w;fx.height=h}fxc.setTransform(d,0,0,d,0,0)}
+function emit(x,y,n,spd,up,jit){for(var i=0;i<n;i++){var a=Math.random()*6.283,v=(.25+Math.random())*spd;
+  SPK.push({x:x+(Math.random()-.5)*jit,y:y+(Math.random()-.5)*jit,vx:Math.cos(a)*v,vy:Math.sin(a)*v-Math.random()*up,r:.9+Math.random()*2.1,l:1,life:.7+Math.random()*.9,c:FXC[i%4],star:Math.random()<.28,ph:Math.random()*6.283})}fxKick()}
+function fxFrame(now){
+  var dt=Math.min(.05,(now-fxPrev)/1000);fxPrev=now;fxSize();fxc.clearRect(0,0,innerWidth,innerHeight);
+  FXG.a=FXG.on?Math.min(1,FXG.a+dt*5):Math.max(0,FXG.a-dt*3);
+  if(FXG.a>.01){var g=fxc.createRadialGradient(FXG.x,FXG.y,0,FXG.x,FXG.y,34);
+    g.addColorStop(0,'rgba(255,244,205,'+(.75*FXG.a).toFixed(3)+')');g.addColorStop(.45,'rgba(255,214,120,'+(.32*FXG.a).toFixed(3)+')');g.addColorStop(1,'rgba(255,200,90,0)');
+    fxc.fillStyle=g;fxc.beginPath();fxc.arc(FXG.x,FXG.y,34,0,6.283);fxc.fill()}
+  fxc.globalCompositeOperation='lighter';
+  for(var i=SPK.length-1;i>=0;i--){var q=SPK[i];q.l-=dt/q.life;if(q.l<=0){SPK.splice(i,1);continue}
+    q.vy+=70*dt;q.vx*=.985;q.x+=q.vx*dt;q.y+=q.vy*dt;
+    var tw=.65+.35*Math.sin(now/90+q.ph),al=Math.max(0,q.l)*tw;
+    fxc.fillStyle='rgba('+q.c+','+al.toFixed(3)+')';fxc.strokeStyle=fxc.fillStyle;
+    if(q.star){var r=q.r*2.6;fxc.lineWidth=.9;fxc.beginPath();fxc.moveTo(q.x-r,q.y);fxc.lineTo(q.x+r,q.y);fxc.moveTo(q.x,q.y-r);fxc.lineTo(q.x,q.y+r);fxc.stroke()}
+    else{fxc.beginPath();fxc.arc(q.x,q.y,q.r*(.5+.5*q.l),0,6.283);fxc.fill()}}
+  fxc.globalCompositeOperation='source-over';
+  if(!SPK.length&&FXG.a<=.01&&!FXG.on){fxc.clearRect(0,0,innerWidth,innerHeight);fxRaf=0;return}
+  fxRaf=requestAnimationFrame(fxFrame)}
+function fxKick(){if(!fxRaf){fxPrev=performance.now();fxRaf=requestAnimationFrame(fxFrame)}}
 function burst(){
   var c=document.getElementById('burst'),x=c.getContext('2d'),d=Math.min(window.devicePixelRatio||1,2);
   c.width=innerWidth*d;c.height=innerHeight*d;x.scale(d,d);
@@ -278,19 +307,23 @@ function setup(p){
     cx.beginPath();cx.moveTo(x0,y0);cx.lineTo(x1,y1);cx.stroke();
     var n=Math.max(1,Math.ceil(Math.hypot(x1-x0,y1-y0)/(R*.5)));for(var t=0;t<=n;t++)mark(x0+(x1-x0)*t/n,y0+(y1-y0)*t/n);
     if(cnt/(G*G)>.5)reveal()}
-  function reveal(){if(p.classList.contains('rev'))return;p.classList.add('rev');if(--left===0)setTimeout(burst,500)}
-  /* auto-scratch path: zig-zag across the panel, drawn through the same line() the finger uses */
-  var SCP=[[.1,.2],[.9,.2],[.9,.5],[.1,.5],[.1,.8],[.9,.8]],SCL=[],SCT=0,scd=0,scx=0,scy=0;
-  SCP.forEach(function(q,k){if(k){var a=SCP[k-1],l=Math.hypot((q[0]-a[0])*CW,(q[1]-a[1])*CH);SCL.push(l);SCT+=l}});
-  p._scReset=function(){scd=0;scx=SCP[0][0]*CW;scy=SCP[0][1]*CH};
+  function reveal(){if(p.classList.contains('rev'))return;p.classList.add('rev');var rc=cv.getBoundingClientRect();emit(rc.left+rc.width/2,rc.top+rc.height/2,34,170,70,rc.width*.5);if(--left===0)setTimeout(burst,500)}
+  /* auto-scratch: a smooth, flowing scribble (rounded turns, gentle wobble, speed that swells and eases) with sparkle dust */
+  var PT=[[.1,.2],[.9,.2],[.9,.5],[.1,.5],[.1,.8],[.9,.8]].map(function(q){return[q[0]*CW,q[1]*CH]}),CL=[0],SCT=0,sci=0,scd=0,scx=0,scy=0,sacc=0;
+  for(var ch=0;ch<3;ch++){var o=[PT[0]];for(var m=0;m<PT.length-1;m++){var u=PT[m],w=PT[m+1];o.push([.75*u[0]+.25*w[0],.75*u[1]+.25*w[1]],[.25*u[0]+.75*w[0],.25*u[1]+.75*w[1]])}o.push(PT[PT.length-1]);PT=o}
+  for(var m=1;m<PT.length;m++){SCT+=Math.hypot(PT[m][0]-PT[m-1][0],PT[m][1]-PT[m-1][1]);CL.push(SCT)}
+  p._scReset=function(){scd=0;sci=0;sacc=0;scx=PT[0][0];scy=PT[0][1]};
   p._scStep=function(dt){
-    if(p.classList.contains('rev'))return true;
-    scd=Math.min(SCT,scd+950*dt);
-    var r=scd,k=0;while(k<SCL.length-1&&r>SCL[k]){r-=SCL[k];k++}
-    var a=SCP[k],b=SCP[k+1],f=SCL[k]?r/SCL[k]:1,
-        x=(a[0]+(b[0]-a[0])*f)*CW,y=(a[1]+(b[1]-a[1])*f)*CH+Math.sin(scd/38)*10;
+    if(p.classList.contains('rev')){FXG.on=false;return true}
+    var s=scd/SCT,v=860*(.5+.5*Math.sin(Math.PI*Math.min(1,s)))*(1+.22*Math.sin(scd/170));   // swells in the middle, soft at both ends
+    scd=Math.min(SCT,scd+Math.max(150,v)*dt);
+    while(sci<CL.length-2&&CL[sci+1]<scd)sci++;
+    var seg=CL[sci+1]-CL[sci]||1,f=Math.min(1,(scd-CL[sci])/seg),a=PT[sci],b=PT[sci+1],
+        x=a[0]+(b[0]-a[0])*f,y=a[1]+(b[1]-a[1])*f+Math.sin(scd/46)*9;
     line(scx,scy,x,y);scx=x;scy=y;
-    if(scd>=SCT){reveal();return true}
+    var rc=cv.getBoundingClientRect(),sx=rc.left+x/CW*rc.width,sy=rc.top+y/CH*rc.height;
+    FXG.x=sx;FXG.y=sy;FXG.on=true;sacc+=dt*80;var n=Math.floor(sacc);sacc-=n;if(n)emit(sx,sy,n,70,34,10);
+    if(scd>=SCT){FXG.on=false;reveal();return true}
     return false};
   cv.addEventListener('pointerdown',function(e){down=true;try{cv.setPointerCapture(e.pointerId)}catch(_){}var q=pos(e);lx=q[0];ly=q[1];line(lx,ly,lx+.1,ly+.1);cv.style.cursor='grabbing';e.preventDefault()});
   cv.addEventListener('pointermove',function(e){if(!down)return;var q=pos(e);line(lx,ly,q[0],q[1]);lx=q[0];ly=q[1];e.preventDefault()});
@@ -301,7 +334,7 @@ function setup(p){
 var A={on:0,held:0,st:'',tgt:0,from:0,pos:0,last:0,t:0,idx:0,raf:0,prev:0,after:null},SPD=.15;
 function maxTop(){return Math.max(0,pages.scrollHeight-pages.clientHeight)}
 function setTop(v){pages.scrollTop=v;A.last=pages.scrollTop}
-function stopAuto(){A.on=0;cancelAnimationFrame(A.raf)}
+function stopAuto(){A.on=0;cancelAnimationFrame(A.raf);wakeOff()}
 function dateTop(){
   var v=pages.clientHeight,im=document.getElementById('dateimg').getBoundingClientRect(),
       r=im.height<=v?im:panels[1].getBoundingClientRect();
@@ -325,10 +358,10 @@ function tick(now){
   if(!A.on)return;
   var dt=Math.min(.05,(now-A.prev)/1000);A.prev=now;
   if(Math.abs(pages.scrollTop-A.last)>2){stopAuto();return}   // user dragged: manual from here
-  if(!A.held)step(dt);
+  if(A.held)FXG.on=false;else step(dt);
   if(A.on)A.raf=requestAnimationFrame(tick)}
 window.startAuto=function(){
-  if(A.on||pages.classList.contains('locked')||pages.scrollTop>40)return;
+  if(A.on||pages.classList.contains('locked')||pages.scrollTop>40){if(!A.on)wakeOff();return}
   pages.style.scrollBehavior='auto';
   A.on=1;A.pos=pages.scrollTop;A.last=pages.scrollTop;A.idx=0;A.prev=performance.now();
   toScroll(dateTop(),function(){toWait(.7,panelLoop)});
